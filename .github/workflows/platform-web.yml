@@ -143,21 +143,65 @@ jobs:
         working-directory: platform/apps/web
         run: pnpm exec playwright install --with-deps chromium
 
-      # The site also runs its browser specs on Firefox and WebKit (the
-      # firefox, webkit and iphone-15 projects of apps/site/playwright.config.ts).
-      - name: Playwright browsers for the site
-        working-directory: platform/apps/site
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
-
       # The web font fallback face is metric-matched to Arial (local Arial,
       # Liberation Sans or Helvetica). Runners ship none of them, so install
       # the Arial-metric Liberation fonts to test what real visitors get.
       - name: Arial-metric fallback fonts
         run: sudo apt-get install -y --no-install-recommends fonts-liberation >/dev/null
 
-      - name: End-to-end tests
+      # The public site's end-to-end suite runs in the `site` job, on its own
+      # runner: run together, the two suites starve each other's browsers.
+      - name: End-to-end tests (all but the site)
         working-directory: platform
-        run: pnpm run test:e2e
+        run: pnpm -r --if-present --filter '!site' run test:e2e
+
+      - name: Build web image
+        working-directory: platform
+        run: docker build --quiet -f apps/web/Dockerfile -t orenel-web:ci .
+
+  # The public site (apps/site): five Playwright projects, Chromium, Firefox
+  # and WebKit, desktop and phones. Runs platform code; same token rules as `web`.
+  site:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out orenel-platform
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: zenderock/orenel-platform
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
+          persist-credentials: false
+          path: platform
+
+      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
+        with:
+          package_json_file: platform/package.json
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: platform/.node-version
+          cache: pnpm
+          cache-dependency-path: platform/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        working-directory: platform
+        run: pnpm install --frozen-lockfile
+
+      # The firefox, webkit and iphone-15 projects of apps/site/playwright.config.ts
+      # need more than Chromium; installed with the site's own Playwright version.
+      - name: Playwright browsers for the site
+        working-directory: platform/apps/site
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+
+      - name: Arial-metric fallback fonts
+        run: sudo apt-get install -y --no-install-recommends fonts-liberation >/dev/null
+
+      - name: Site end-to-end tests
+        working-directory: platform
+        run: |
+          if [ -f apps/site/package.json ]; then pnpm --filter site run test:e2e; else echo "no site in this revision"; fi
 
       # The site's renders when a spec fails: the actual and diff images of a
       # visual baseline, so a baseline is regenerated from what CI really draws
@@ -171,13 +215,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Build web image
-        working-directory: platform
-        run: docker build --quiet -f apps/web/Dockerfile -t orenel-web:ci .
-
   # Posts the final status from a fresh runner that never ran platform code.
   report:
-    needs: [resolve, web]
+    needs: [resolve, web, site]
     if: always() && needs.resolve.outputs.sha != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -186,10 +226,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
           SHA: ${{ needs.resolve.outputs.sha }}
-          OUTCOME: ${{ needs.web.result }}
+          WEB: ${{ needs.web.result }}
+          SITE: ${{ needs.site.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$OUTCOME" = "success" ]; then
+          if [ "$WEB" = "success" ] && [ "$SITE" = "success" ]; then
             state=success; description="Web checks passed"
           else
             state=failure; description="Web checks failed"
