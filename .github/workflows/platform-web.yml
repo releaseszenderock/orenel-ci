@@ -143,6 +143,12 @@ jobs:
         working-directory: platform/apps/web
         run: pnpm exec playwright install --with-deps chromium
 
+      # The site also runs its browser specs on Firefox and WebKit (the
+      # firefox, webkit and iphone-15 projects of apps/site/playwright.config.ts).
+      - name: Playwright browsers for the site
+        working-directory: platform/apps/site
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+
       # The web font fallback face is metric-matched to Arial (local Arial,
       # Liberation Sans or Helvetica). Runners ship none of them, so install
       # the Arial-metric Liberation fonts to test what real visitors get.
