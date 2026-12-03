@@ -101,6 +101,15 @@ jobs:
         working-directory: platform
         run: pnpm run typecheck
 
+      # The site's media pipeline test needs ffmpeg in CI (zenderock/orenel-platform#107); the
+      # ubuntu-latest image no longer ships it.
+      - name: Install ffmpeg
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg >/dev/null
+          fi
+          ffmpeg -version | head -1
+
       - name: Unit and component tests
         working-directory: platform
         run: pnpm run test
