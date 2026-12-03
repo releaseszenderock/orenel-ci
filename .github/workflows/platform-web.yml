@@ -72,8 +72,8 @@ jobs:
   web:
     needs: resolve
     runs-on: ubuntu-latest
-    # apt (ffmpeg, Playwright's system libraries) took from 13 s to 20 min on
-    # the same day: the margin is for the mirrors, the checks take about 25 min.
+    # apt (ffmpeg) took from 13 s to 20 min on the same day: the margin is for
+    # the mirrors.
     timeout-minutes: 45
     steps:
       - name: Check out orenel-platform
@@ -145,6 +145,44 @@ jobs:
         run: |
           if node -e 'process.exit(require("./package.json").scripts?.["check:served-assets"] ? 0 : 1)'; then pnpm run check:served-assets; else echo "no served-assets check in this revision"; fi
 
+      - name: Build web image
+        working-directory: platform
+        run: docker build --quiet -f apps/web/Dockerfile -t orenel-web:ci .
+
+  # apps/web's end-to-end suite, in two shards on their own runners: about
+  # 3,000 tests take more than 30 minutes on one runner, after the apt steps.
+  web-e2e:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Check out orenel-platform
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: zenderock/orenel-platform
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
+          persist-credentials: false
+          path: platform
+
+      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
+        with:
+          package_json_file: platform/package.json
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: platform/.node-version
+          cache: pnpm
+          cache-dependency-path: platform/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        working-directory: platform
+        run: pnpm install --frozen-lockfile
+
       - name: Playwright browsers
         working-directory: platform/apps/web
         run: pnpm exec playwright install --with-deps chromium
@@ -155,15 +193,9 @@ jobs:
       - name: Arial-metric fallback fonts
         run: sudo apt-get install -y --no-install-recommends fonts-liberation >/dev/null
 
-      # The public site's end-to-end suite runs in the `site` job, on its own
-      # runner: run together, the two suites starve each other's browsers.
-      - name: End-to-end tests (all but the site)
-        working-directory: platform
-        run: pnpm -r --if-present --filter '!site' run test:e2e
-
-      - name: Build web image
-        working-directory: platform
-        run: docker build --quiet -f apps/web/Dockerfile -t orenel-web:ci .
+      - name: End-to-end tests (apps/web, shard ${{ matrix.shard }} of 2)
+        working-directory: platform/apps/web
+        run: pnpm run test:e2e --shard=${{ matrix.shard }}/2
 
   # The public site (apps/site): five Playwright projects, Chromium, Firefox
   # and WebKit, desktop and phones. Runs platform code; same token rules as `web`.
@@ -238,7 +270,7 @@ jobs:
 
   # Posts the final status from a fresh runner that never ran platform code.
   report:
-    needs: [resolve, web, site]
+    needs: [resolve, web, web-e2e, site]
     if: always() && needs.resolve.outputs.sha != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -248,10 +280,11 @@ jobs:
           GH_TOKEN: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
           SHA: ${{ needs.resolve.outputs.sha }}
           WEB: ${{ needs.web.result }}
+          WEB_E2E: ${{ needs.web-e2e.result }}
           SITE: ${{ needs.site.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$WEB" = "success" ] && [ "$SITE" = "success" ]; then
+          if [ "$WEB" = "success" ] && [ "$WEB_E2E" = "success" ] && [ "$SITE" = "success" ]; then
             state=success; description="Web checks passed"
           else
             state=failure; description="Web checks failed"
