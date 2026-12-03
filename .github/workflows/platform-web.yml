@@ -15,12 +15,17 @@ on:
         description: Branch, tag or commit SHA of zenderock/orenel-platform
         required: true
         default: main
+      site_snapshots:
+        description: Instead of the site's suite, redraw its visual baselines on this runner and print them in the log (base64 tar.gz)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: platform-web-${{ inputs.ref }}
+  # A baseline redraw is not a check: it gets its own group, so it never cancels a real run.
+  group: platform-web-${{ inputs.ref }}${{ inputs.site_snapshots && '-snapshots' || '' }}
   cancel-in-progress: true
 
 env:
@@ -54,6 +59,8 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Report pending status to orenel-platform
+        # A baseline redraw reports nothing: its site job passes by construction.
+        if: ${{ !inputs.site_snapshots }}
         env:
           GH_TOKEN: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
           SHA: ${{ steps.commit.outputs.sha }}
@@ -68,7 +75,9 @@ jobs:
   web:
     needs: resolve
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # apt (ffmpeg) took from 13 s to 20 min on the same day: the margin is for
+    # the mirrors.
+    timeout-minutes: 45
     steps:
       - name: Check out orenel-platform
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -139,15 +148,47 @@ jobs:
         run: |
           if node -e 'process.exit(require("./package.json").scripts?.["check:served-assets"] ? 0 : 1)'; then pnpm run check:served-assets; else echo "no served-assets check in this revision"; fi
 
+      - name: Build web image
+        working-directory: platform
+        run: docker build --quiet -f apps/web/Dockerfile -t orenel-web:ci .
+
+  # apps/web's end-to-end suite, in two shards on their own runners: about
+  # 3,000 tests take more than 30 minutes on one runner, after the apt steps.
+  web-e2e:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Check out orenel-platform
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: zenderock/orenel-platform
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
+          persist-credentials: false
+          path: platform
+
+      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
+        with:
+          package_json_file: platform/package.json
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: platform/.node-version
+          cache: pnpm
+          cache-dependency-path: platform/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        working-directory: platform
+        run: pnpm install --frozen-lockfile
+
       - name: Playwright browsers
         working-directory: platform/apps/web
         run: pnpm exec playwright install --with-deps chromium
-
-      # The site also runs its browser specs on Firefox and WebKit (the
-      # firefox, webkit and iphone-15 projects of apps/site/playwright.config.ts).
-      - name: Playwright browsers for the site
-        working-directory: platform/apps/site
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
 
       # The web font fallback face is metric-matched to Arial (local Arial,
       # Liberation Sans or Helvetica). Runners ship none of them, so install
@@ -155,18 +196,97 @@ jobs:
       - name: Arial-metric fallback fonts
         run: sudo apt-get install -y --no-install-recommends fonts-liberation >/dev/null
 
-      - name: End-to-end tests
-        working-directory: platform
-        run: pnpm run test:e2e
+      - name: End-to-end tests (apps/web, shard ${{ matrix.shard }} of 2)
+        working-directory: platform/apps/web
+        run: pnpm run test:e2e --shard=${{ matrix.shard }}/2
 
-      - name: Build web image
+      # Traces and screenshots of the failed specs. apps/web tests run on mocks
+      # and fixtures only: no secret and no customer data.
+      - name: Web test results on failure
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: web-test-results-${{ matrix.shard }}
+          path: platform/apps/web/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The public site (apps/site): five Playwright projects, Chromium, Firefox
+  # and WebKit, desktop and phones. Runs platform code; same token rules as `web`.
+  site:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out orenel-platform
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: zenderock/orenel-platform
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
+          persist-credentials: false
+          path: platform
+
+      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
+        with:
+          package_json_file: platform/package.json
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: platform/.node-version
+          cache: pnpm
+          cache-dependency-path: platform/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
         working-directory: platform
-        run: docker build --quiet -f apps/web/Dockerfile -t orenel-web:ci .
+        run: pnpm install --frozen-lockfile
+
+      # The firefox, webkit and iphone-15 projects of apps/site/playwright.config.ts
+      # need more than Chromium; installed with the site's own Playwright version.
+      - name: Playwright browsers for the site
+        working-directory: platform/apps/site
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+
+      - name: Arial-metric fallback fonts
+        run: sudo apt-get install -y --no-install-recommends fonts-liberation >/dev/null
+
+      # Opt-in: the baselines of e2e/visual.spec.ts as this runner draws them,
+      # to be reviewed and committed in a platform PR. Renders of the public site only.
+      - name: Redraw the site's visual baselines
+        if: inputs.site_snapshots
+        working-directory: platform/apps/site
+        env:
+          CI: "true"
+        run: |
+          pnpm exec playwright test e2e/visual.spec.ts --project=chromium --update-snapshots=all --retries=0
+          echo "::group::site visual baselines (base64 tar.gz)"
+          tar -czf - -C e2e/__screenshots__ visual.spec.ts | base64 -w 0
+          echo
+          echo "::endgroup::"
+
+      - name: Site end-to-end tests
+        if: ${{ !inputs.site_snapshots }}
+        working-directory: platform
+        run: |
+          if [ -f apps/site/package.json ]; then pnpm --filter site run test:e2e; else echo "no site in this revision"; fi
+
+      # The site's renders when a spec fails: the actual and diff images of a
+      # visual baseline, so a baseline is regenerated from what CI really draws
+      # (the public site only, no secret and no customer data).
+      - name: Site test results on failure
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: site-test-results
+          path: platform/apps/site/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Posts the final status from a fresh runner that never ran platform code.
   report:
-    needs: [resolve, web]
-    if: always() && needs.resolve.outputs.sha != ''
+    needs: [resolve, web, web-e2e, site]
+    # A baseline redraw runs visual.spec with --update-snapshots: it must never post a green status.
+    if: always() && needs.resolve.outputs.sha != '' && !inputs.site_snapshots
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -174,10 +294,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
           SHA: ${{ needs.resolve.outputs.sha }}
-          OUTCOME: ${{ needs.web.result }}
+          WEB: ${{ needs.web.result }}
+          WEB_E2E: ${{ needs.web-e2e.result }}
+          SITE: ${{ needs.site.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$OUTCOME" = "success" ]; then
+          if [ "$WEB" = "success" ] && [ "$WEB_E2E" = "success" ] && [ "$SITE" = "success" ]; then
             state=success; description="Web checks passed"
           else
             state=failure; description="Web checks failed"
