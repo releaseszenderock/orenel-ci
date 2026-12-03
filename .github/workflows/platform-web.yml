@@ -15,6 +15,10 @@ on:
         description: Branch, tag or commit SHA of zenderock/orenel-platform
         required: true
         default: main
+      site_snapshots:
+        description: Instead of the site's suite, redraw its visual baselines on this runner and print them in the log (base64 tar.gz)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -198,7 +202,22 @@ jobs:
       - name: Arial-metric fallback fonts
         run: sudo apt-get install -y --no-install-recommends fonts-liberation >/dev/null
 
+      # Opt-in: the baselines of e2e/visual.spec.ts as this runner draws them,
+      # to be reviewed and committed in a platform PR. Renders of the public site only.
+      - name: Redraw the site's visual baselines
+        if: inputs.site_snapshots
+        working-directory: platform/apps/site
+        env:
+          CI: "true"
+        run: |
+          pnpm exec playwright test e2e/visual.spec.ts --project=chromium --update-snapshots=all --retries=0
+          echo "::group::site visual baselines (base64 tar.gz)"
+          tar -czf - -C e2e/__screenshots__ visual.spec.ts | base64 -w 0
+          echo
+          echo "::endgroup::"
+
       - name: Site end-to-end tests
+        if: ${{ !inputs.site_snapshots }}
         working-directory: platform
         run: |
           if [ -f apps/site/package.json ]; then pnpm --filter site run test:e2e; else echo "no site in this revision"; fi
