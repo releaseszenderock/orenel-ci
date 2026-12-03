@@ -159,6 +159,18 @@ jobs:
         working-directory: platform
         run: pnpm run test:e2e
 
+      # The site's renders when a spec fails: the actual and diff images of a
+      # visual baseline, so a baseline is regenerated from what CI really draws
+      # (the public site only, no secret and no customer data).
+      - name: Site test results on failure
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: site-test-results
+          path: platform/apps/site/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Build web image
         working-directory: platform
         run: docker build --quiet -f apps/web/Dockerfile -t orenel-web:ci .
