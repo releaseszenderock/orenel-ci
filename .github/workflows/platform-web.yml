@@ -24,7 +24,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: platform-web-${{ inputs.ref }}
+  # A baseline redraw is not a check: it gets its own group, so it never cancels a real run.
+  group: platform-web-${{ inputs.ref }}${{ inputs.site_snapshots && '-snapshots' || '' }}
   cancel-in-progress: true
 
 env:
@@ -58,6 +59,8 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Report pending status to orenel-platform
+        # A baseline redraw reports nothing: its site job passes by construction.
+        if: ${{ !inputs.site_snapshots }}
         env:
           GH_TOKEN: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
           SHA: ${{ steps.commit.outputs.sha }}
@@ -197,6 +200,17 @@ jobs:
         working-directory: platform/apps/web
         run: pnpm run test:e2e --shard=${{ matrix.shard }}/2
 
+      # Traces and screenshots of the failed specs. apps/web tests run on mocks
+      # and fixtures only: no secret and no customer data.
+      - name: Web test results on failure
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: web-test-results-${{ matrix.shard }}
+          path: platform/apps/web/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The public site (apps/site): five Playwright projects, Chromium, Firefox
   # and WebKit, desktop and phones. Runs platform code; same token rules as `web`.
   site:
@@ -271,7 +285,8 @@ jobs:
   # Posts the final status from a fresh runner that never ran platform code.
   report:
     needs: [resolve, web, web-e2e, site]
-    if: always() && needs.resolve.outputs.sha != ''
+    # A baseline redraw runs visual.spec with --update-snapshots: it must never post a green status.
+    if: always() && needs.resolve.outputs.sha != '' && !inputs.site_snapshots
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
