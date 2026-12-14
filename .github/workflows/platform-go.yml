@@ -70,7 +70,7 @@ jobs:
     # internal/httpapi alone takes 19 to 25+ minutes under -race, so the package timeout is 40
     # minutes and the job has room for the image builds after it. Splitting or parallelising
     # httpapi is tracked on the platform side; this is headroom, not a target.
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Check out orenel-platform
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
