@@ -60,6 +60,36 @@ jobs:
             -f state=pending -f context="$STATUS_CONTEXT" \
             -f description="Go checks running" -f target_url="$RUN_URL"
 
+  # Refuses a commit whose new migrations are not above main's highest (platform issue #553). Uses the GitHub API
+  # only, never platform code. On main itself nothing is new, so it passes.
+  migrations:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: New migrations go above main's highest
+        env:
+          GH_TOKEN: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          list() { gh api "repos/$PLATFORM_REPO/contents/db/migrations?ref=$1" --jq '.[].name | select(endswith(".sql"))' | sort; }
+          list main > main.txt
+          list "$SHA" > head.txt
+          highest="$(sed -E 's/^0*([0-9]+)_.*/\1/' main.txt | sort -n | tail -1)"
+          [ -n "$highest" ] || { echo "::error::No migration found on main"; exit 1; }
+          dups="$(cut -c1-5 head.txt | uniq -d)"
+          [ -z "$dups" ] || { echo "::error::Migration number used twice: $dups"; exit 1; }
+          status=0
+          for f in $(comm -13 main.txt head.txt); do
+            v="$(echo "$f" | sed -E 's/^0*([0-9]+)_.*/\1/')"
+            if [ "$v" -le "$highest" ]; then
+              printf '::error::%s is not above main'"'"'s highest migration %05d: rename it to %05d\n' "$f" "$highest" "$((highest + 1))"
+              status=1
+            fi
+          done
+          [ "$status" -eq 0 ] && echo "New migrations are above $(printf %05d "$highest")."
+          exit "$status"
+
   # Runs platform code (dependencies, tests, builds). The token is only used
   # by the checkout step, before any platform code runs, and not persisted.
   go:
@@ -139,7 +169,7 @@ jobs:
 
   # Posts the final status from a fresh runner that never ran platform code.
   report:
-    needs: [resolve, go]
+    needs: [resolve, migrations, go]
     if: always() && needs.resolve.outputs.sha != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -149,9 +179,12 @@ jobs:
           GH_TOKEN: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
           SHA: ${{ needs.resolve.outputs.sha }}
           OUTCOME: ${{ needs.go.result }}
+          ORDER: ${{ needs.migrations.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$OUTCOME" = "success" ]; then
+          if [ "$ORDER" != "success" ]; then
+            state=failure; description="Migration numbers out of order"
+          elif [ "$OUTCOME" = "success" ]; then
             state=success; description="Go checks passed"
           else
             state=failure; description="Go checks failed"
