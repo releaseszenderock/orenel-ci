@@ -172,6 +172,18 @@ jobs:
         working-directory: platform
         run: docker build --quiet -f apps/worker/Dockerfile -t orenel-worker:ci .
 
+      # The runner has no ffmpeg: the tests above that need one were skipped. They run here with the one of the image.
+      - name: Prepare recordings with the worker image's ffmpeg
+        working-directory: platform
+        run: |
+          [ -d internal/sources/audioprep ] || exit 0 # a commit from before it
+          id="$(docker create orenel-worker:ci)"
+          docker cp "$id:/ffmpeg" "$RUNNER_TEMP/ffmpeg"
+          docker rm "$id" > /dev/null
+          export ORENEL_TEST_FFMPEG="$RUNNER_TEMP/ffmpeg" ORENEL_REQUIRE_FFMPEG=1
+          go test -count=1 -timeout 10m ./internal/sources/audioprep
+          go test -count=1 -timeout 10m -run 'Prepar|MapBack|Damaged' ./internal/sources
+
   # Posts the final status from a fresh runner that never ran platform code.
   report:
     needs: [resolve, migrations, go]
