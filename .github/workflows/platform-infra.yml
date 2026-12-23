@@ -40,12 +40,17 @@ jobs:
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
     steps:
-      - name: Require the platform token
+      - name: Require the platform tokens
         env:
           TOKEN_SET: ${{ secrets.ORENEL_PLATFORM_TOKEN != '' }}
+          READ_TOKEN_SET: ${{ secrets.ORENEL_PLATFORM_READ_TOKEN != '' }}
         run: |
           if [ "$TOKEN_SET" != "true" ]; then
             echo "::error::Secret ORENEL_PLATFORM_TOKEN is missing. See README.md > Setup."
+            exit 1
+          fi
+          if [ "$READ_TOKEN_SET" != "true" ]; then
+            echo "::error::Secret ORENEL_PLATFORM_READ_TOKEN is missing. See README.md > Setup."
             exit 1
           fi
 
@@ -68,8 +73,8 @@ jobs:
             -f state=pending -f context="$STATUS_CONTEXT" \
             -f description="Infra checks running" -f target_url="$RUN_URL"
 
-  # Runs platform code (dependencies, tests, builds). The token is only used
-  # by the checkout step, before any platform code runs, and not persisted.
+  # Runs platform code (dependencies, tests, builds). It only ever sees the read
+  # token: contents of this one repository, which the job checks out anyway.
   verify:
     needs: resolve
     runs-on: ubuntu-latest
@@ -80,7 +85,7 @@ jobs:
         with:
           repository: zenderock/orenel-platform
           ref: ${{ needs.resolve.outputs.sha }}
-          token: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
+          token: ${{ secrets.ORENEL_PLATFORM_READ_TOKEN }}
           persist-credentials: false
           path: platform
 
