@@ -1,7 +1,7 @@
 # Go checks for zenderock/orenel-platform (private), run from this public repo.
 # Platform issue: https://github.com/zenderock/orenel-platform/issues/24
 # Logs are PUBLIC: steps print tool results only, never env values or sources.
-# Secret: ORENEL_PLATFORM_TOKEN (see README.md > Setup).
+# Secrets: ORENEL_PLATFORM_TOKEN and ORENEL_PLATFORM_READ_TOKEN (see README.md > Setup).
 
 name: orenel-platform go
 
@@ -32,12 +32,17 @@ jobs:
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
     steps:
-      - name: Require the platform token
+      - name: Require the platform tokens
         env:
           TOKEN_SET: ${{ secrets.ORENEL_PLATFORM_TOKEN != '' }}
+          READ_TOKEN_SET: ${{ secrets.ORENEL_PLATFORM_READ_TOKEN != '' }}
         run: |
           if [ "$TOKEN_SET" != "true" ]; then
             echo "::error::Secret ORENEL_PLATFORM_TOKEN is missing. See README.md > Setup."
+            exit 1
+          fi
+          if [ "$READ_TOKEN_SET" != "true" ]; then
+            echo "::error::Secret ORENEL_PLATFORM_READ_TOKEN is missing. See README.md > Setup."
             exit 1
           fi
 
@@ -90,8 +95,8 @@ jobs:
           [ "$status" -eq 0 ] && echo "New migrations are above $(printf %05d "$highest")."
           exit "$status"
 
-  # Runs platform code (dependencies, tests, builds). The token is only used
-  # by the checkout step, before any platform code runs, and not persisted.
+  # Runs platform code (dependencies, tests, builds). It only ever sees the read
+  # token: contents of this one repository, which the job checks out anyway.
   go:
     needs: resolve
     runs-on: ubuntu-latest
@@ -107,7 +112,7 @@ jobs:
         with:
           repository: zenderock/orenel-platform
           ref: ${{ needs.resolve.outputs.sha }}
-          token: ${{ secrets.ORENEL_PLATFORM_TOKEN }}
+          token: ${{ secrets.ORENEL_PLATFORM_READ_TOKEN }}
           persist-credentials: false
           path: platform
 

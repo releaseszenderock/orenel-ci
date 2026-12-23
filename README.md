@@ -4,7 +4,7 @@ Public CI runner for the private `zenderock/orenel-platform` monorepo. Workflows
 
 **Logs are public.** Workflows only print check results. Never echo platform source, `.env` files, tokens or customer data, and never add a step that uploads the platform checkout as an artifact. Known metadata that does appear: the checked-out commit SHA and subject line, and, if the collector fails to start, its last log lines (fixture data only).
 
-Each workflow has three jobs. `resolve` turns the requested ref into a SHA and posts a pending status without running platform code. The check job uses the token only in its checkout step (not persisted), before any platform dependency or test runs. `report` posts the final status from a fresh runner that never ran platform code, so a compromised dependency cannot read the token.
+Each workflow has three jobs. `resolve` turns the requested ref into a SHA and posts a pending status without running platform code. The check job runs platform code, so it never references `ORENEL_PLATFORM_TOKEN`: it checks out with `ORENEL_PLATFORM_READ_TOKEN`, which can only read the one repository the job has on disk anyway (a secret a job references stays in the memory of its runner process, where a compromised dependency could find it). `report` posts the final status from a fresh runner that never ran platform code. The checkout is not passed between jobs as an artifact: this repository is public, and so are its artifacts.
 
 Failing tools (tests, linters, type checkers) can print a few lines of the failing source around the error. That is accepted: platform source must never contain secrets, and nothing else from the checkout is printed.
 
@@ -16,6 +16,9 @@ Third-party actions are pinned to commit SHAs because the checkout step receives
    - Contents: read
    - Commit statuses: read and write
 2. Add it to this repository as the Actions secret `ORENEL_PLATFORM_TOKEN`.
+3. Create a second fine-grained token, restricted to `zenderock/orenel-platform` too, with **Contents: read and nothing else**, and add it as the Actions secret `ORENEL_PLATFORM_READ_TOKEN`.
+
+A classic token does not do for either: it opens every repository of its owner.
 
 ## Workflows
 
