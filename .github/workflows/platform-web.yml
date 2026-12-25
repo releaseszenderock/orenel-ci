@@ -152,8 +152,10 @@ jobs:
         working-directory: platform
         run: docker build --quiet -f apps/web/Dockerfile -t orenel-web:ci .
 
-  # apps/web's end-to-end suite, in two shards on their own runners: about
-  # 3,000 tests take more than 30 minutes on one runner, after the apt steps.
+  # apps/web's end-to-end suite, in three shards on their own runners: 7,000
+  # tests took about 105 minutes in all (2026-12-25), so two shards were cut at
+  # the time limit. Three take about 42, 36 and 33 minutes. For more shards, add
+  # a number to the matrix.
   web-e2e:
     needs: resolve
     runs-on: ubuntu-latest
@@ -161,7 +163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - name: Check out orenel-platform
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -196,9 +198,9 @@ jobs:
       - name: Arial-metric fallback fonts
         run: sudo apt-get install -y --no-install-recommends fonts-liberation >/dev/null
 
-      - name: End-to-end tests (apps/web, shard ${{ matrix.shard }} of 2)
+      - name: End-to-end tests (apps/web, shard ${{ matrix.shard }} of ${{ strategy.job-total }})
         working-directory: platform/apps/web
-        run: pnpm run test:e2e --shard=${{ matrix.shard }}/2
+        run: pnpm run test:e2e --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
       # Traces and screenshots of the failed specs. apps/web tests run on mocks
       # and fixtures only: no secret and no customer data.
