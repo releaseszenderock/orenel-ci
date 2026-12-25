@@ -152,10 +152,10 @@ jobs:
         working-directory: platform
         run: docker build --quiet -f apps/web/Dockerfile -t orenel-web:ci .
 
-  # apps/web's end-to-end suite, in three shards on their own runners: 7,000
-  # tests took about 105 minutes in all (2026-12-25), so two shards were cut at
-  # the time limit. Three take about 42, 36 and 33 minutes. For more shards, add
-  # a number to the matrix.
+  # apps/web's end-to-end suite, in four shards on their own runners: 7,000
+  # tests take about 115 minutes in all (2026-12-25). Two shards were cut at the
+  # time limit, and with three the longest ended five minutes before it. For more
+  # shards, add a number to the matrix.
   web-e2e:
     needs: resolve
     runs-on: ubuntu-latest
@@ -163,7 +163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Check out orenel-platform
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
