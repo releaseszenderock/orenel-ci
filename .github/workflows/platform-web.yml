@@ -78,4 +78,4 @@ jobs:
           s = s.replace("  await stubPostHog(page);\n", "  await stubPostHog(page);\n  page.on('console', (c) => { if (c.text().startsWith('SHIFT ')) console.log(c.text()); });\n", 1)
           open(p, "w").write(s)
           PY
-          pnpm exec playwright test e2e/message-screen.spec.ts --project=mobile --trace off --grep "shift the layout|normal load" --repeat-each=3
+          pnpm exec playwright test e2e/message-screen.spec.ts --project=mobile --trace off --grep "shift the layout|normal load|same line count" --repeat-each=3
